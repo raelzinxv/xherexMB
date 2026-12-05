@@ -6,9 +6,13 @@
 #import <os/log.h>
 #import "FloatingButton.h"
 
-OS_LOG_DECLARE_DEFAULT(MamoballDylibLog);
+// os_log subsystem/category
+static os_log_t g_log = NULL;
 
-#define LOG(fmt, ...) os_log(OS_LOG_DEFAULT, "[MamoballDylib] " fmt, ##__VA_ARGS__)
+#define LOG(fmt, ...) do { \
+    if (!g_log) g_log = os_log_create("com.mamoball.dylib", "main"); \
+    os_log(g_log, "[MamoballDylib] " fmt, ##__VA_ARGS__); \
+} while(0)
 
 // IL2CPP runtime exports
 typedef void* (*il2cpp_class_from_name_t)(void* image, const char* namespaze, const char* name);
@@ -22,7 +26,6 @@ typedef void* (*il2cpp_domain_get_t)(void);
 typedef void* (*il2cpp_domain_get_assemblies_t)(void* domain, size_t* size);
 typedef void* (*il2cpp_assembly_get_image_t)(void* assembly);
 typedef void* (*il2cpp_runtime_invoke_t)(void* method, void* obj, void** params, void** exc);
-typedef void* (*il2cpp_object_new_t)(void* klass);
 
 static void* g_PlayerControllerClass = NULL;
 static void* g_GamePadLayoutClass = NULL;
@@ -155,12 +158,8 @@ static void* GetLocalPlayerController() {
     if (!all_list) { LOG("ALL é NULL"); return NULL; }
     LOG("ALL list: %p", all_list);
     
-    // Il2CppList: primeiro campo = size, segundo = items array
-    // Tentamos ler o array de items
-    // Como não temos API de List, tentamos chamar GetEnumerator ou acessar field
-    // Abordagem simples: tenta achar via GameActivity ou outro singleton
-    
-    return NULL; // fallback abaixo
+    // TODO: iterar lista Il2CppList - por enquanto retorna NULL
+    return NULL;
 }
 
 // ============================================================
@@ -179,7 +178,6 @@ static void ExecuteKickMacro() {
             // KICK = 2
             int32_t v = 2;
             g_il2cpp_field_set(gamepad, g_CurrentKickStateField, &v);
-            // Read-back
             int32_t rb = 0;
             g_il2cpp_field_get(gamepad, g_CurrentKickStateField, &rb);
             LOG("Setei mCurrentKickState=KICK(2), readback=%d", rb);
@@ -195,20 +193,15 @@ static void ExecuteKickMacro() {
     }
     
     // 2. Tenta chamar Kick() direto no local player
-    // Busca via GamePadLayout -> mMyPlayerController (field 0xB8 em GameActivity)
-    // Ou itera PlayerController.ALL chamando IsMe()
-    if (g_PlayerControllerAllField && g_il2cpp_field_static_get) {
-        void* all_list = NULL;
-        g_il2cpp_field_static_get(g_PlayerControllerAllField, &all_list);
-        if (all_list) {
-            // Tenta achar method GetEnumerator ou acessar items array
-            // Como workaround, vamos tentar achar o player via MatchManager ou similar
-        }
+    void* local = GetLocalPlayerController();
+    if (local && g_KickMethod) {
+        InvokeInstanceMethod(local, g_KickMethod, "Kick");
+    }
+    if (local && g_OnSimulateTickMethod) {
+        InvokeInstanceMethod(local, g_OnSimulateTickMethod, "OnSimulateTick");
     }
     
-    // 3. Fallback: acha PlayerController via Scene ou outra referência
-    // Por enquanto, log
-    LOG("Macro executado completo - se não chutou, precisa hook no input real");
+    LOG("Macro executado completo");
 }
 
 // ============================================================
