@@ -18,10 +18,10 @@ static const uintptr_t OFFSET_POWER_KICK  = 0x322F3D0;
 typedef void (*VibrationUtils_Kick_t)(void* methodInfo);
 typedef void (*VibrationUtils_PowerKick_t)(void* methodInfo);
 
-// IL2CPP runtime exports
+// IL2CPP runtime exports - using void* for dlsym compatibility
 typedef void* (*il2cpp_class_from_name_t)(void* image, const char* namespaze, const char* name);
 typedef void* (*il2cpp_class_get_method_from_name_t)(void* klass, const char* name, int argsCount);
-typedef void* (*il2cpp_domain_get_t)();
+typedef void* (*il2cpp_domain_get_t)(void);
 typedef void* (*il2cpp_domain_get_assemblies_t)(void* domain, size_t* size);
 typedef void* (*il2cpp_assembly_get_image_t)(void* assembly);
 
@@ -80,22 +80,22 @@ static void ResolveIL2CPPExports() {
     // 2. Resolve IL2CPP exports para pegar MethodInfo
     void* il2cpp_handle = dlopen("libil2cpp", RTLD_LAZY | RTLD_NOLOAD);
     if (!il2cpp_handle) {
-        // Tenta achar no UnityFramework mesmo (pode estar linkado staticamente)
         il2cpp_handle = handle;
     }
     
     if (il2cpp_handle) {
-        il2cpp_class_from_name_t class_from_name = dlsym(il2cpp_handle, "il2cpp_class_from_name");
-        il2cpp_class_get_method_from_name_t class_get_method = dlsym(il2cpp_handle, "il2cpp_class_get_method_from_name");
-        il2cpp_domain_get_t domain_get = dlsym(il2cpp_handle, "il2cpp_domain_get");
-        il2cpp_domain_get_assemblies_t domain_get_assemblies = dlsym(il2cpp_handle, "il2cpp_domain_get_assemblies");
-        il2cpp_assembly_get_image_t assembly_get_image = dlsym(il2cpp_handle, "il2cpp_assembly_get_image");
+        // Cast explícito para evitar erro C++ strict aliasing
+        il2cpp_class_from_name_t class_from_name = (il2cpp_class_from_name_t)dlsym(il2cpp_handle, "il2cpp_class_from_name");
+        il2cpp_class_get_method_from_name_t class_get_method = (il2cpp_class_get_method_from_name_t)dlsym(il2cpp_handle, "il2cpp_class_get_method_from_name");
+        il2cpp_domain_get_t domain_get = (il2cpp_domain_get_t)dlsym(il2cpp_handle, "il2cpp_domain_get");
+        il2cpp_domain_get_assemblies_t domain_get_assemblies = (il2cpp_domain_get_assemblies_t)dlsym(il2cpp_handle, "il2cpp_domain_get_assemblies");
+        il2cpp_assembly_get_image_t assembly_get_image = (il2cpp_assembly_get_image_t)dlsym(il2cpp_handle, "il2cpp_assembly_get_image");
         
         if (class_from_name && class_get_method && domain_get && domain_get_assemblies && assembly_get_image) {
-            // Percorre assemblies pra achar a classe VibrationUtils
             void* domain = domain_get();
             size_t asm_count = 0;
-            void** assemblies = domain_get_assemblies(domain, &asm_count);
+            void* assemblies_ptr = domain_get_assemblies(domain, &asm_count);
+            void** assemblies = (void**)assemblies_ptr;
             
             for (size_t i = 0; i < asm_count; i++) {
                 void* image = assembly_get_image(assemblies[i]);
@@ -106,14 +106,12 @@ static void ResolveIL2CPPExports() {
                 if (klass) {
                     NSLog(@"[MamoballDylib] Achou classe VibrationUtils no assembly %zu", i);
                     
-                    // Pega MethodInfo para Kick (0 args)
                     void* kick_method = class_get_method(klass, "Kick", 0);
                     if (kick_method) {
                         g_KickMethodInfo = kick_method;
                         NSLog(@"[MamoballDylib] Kick MethodInfo: %p", kick_method);
                     }
                     
-                    // Pega MethodInfo para PowerKick (0 args)
                     void* powerkick_method = class_get_method(klass, "PowerKick", 0);
                     if (powerkick_method) {
                         g_PowerKickMethodInfo = powerkick_method;
@@ -125,10 +123,8 @@ static void ResolveIL2CPPExports() {
         }
     }
     
-    // Fallback: se não achou MethodInfo, tenta achar via pattern scan no metadata
     if (!g_KickMethodInfo || !g_PowerKickMethodInfo) {
-        NSLog(@"[MamoballDylib] AVISO: MethodInfo não resolvido via IL2CPP API, tentando fallback...");
-        // O call com NULL pode crashar, mas tentamos mesmo assim
+        NSLog(@"[MamoballDylib] AVISO: MethodInfo não resolvido via IL2CPP API");
     }
 }
 
@@ -149,7 +145,6 @@ static void ExecuteKickMacro() {
         return;
     }
     
-    // Usa MethodInfo se disponível, senão NULL (pode crashar)
     void* kick_mi = g_KickMethodInfo ? g_KickMethodInfo : NULL;
     void* powerkick_mi = g_PowerKickMethodInfo ? g_PowerKickMethodInfo : NULL;
     
