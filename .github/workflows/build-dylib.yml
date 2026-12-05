@@ -31,10 +31,36 @@ jobs:
       - name: Show Xcode version
         run: xcodebuild -version
       
-      - name: Build dylib
+      - name: Build dylib (native Xcode clang++)
         run: |
-          chmod +x build_all.sh
-          ./build_all.sh
+          # Build com xcrun clang++ direto (sem Theos)
+          SDK=$(xcrun -sdk iphoneos --show-sdk-path)
+          clang++ \
+            -arch arm64 \
+            -target arm64-apple-ios15.0 \
+            -isysroot "$SDK" \
+            -fobjc-arc \
+            -I./src \
+            -F"$SDK/System/Library/Frameworks" \
+            -framework UIKit \
+            -framework Foundation \
+            -framework QuartzCore \
+            -dynamiclib \
+            -install_name @rpath/MamoballDylib.dylib \
+            -O2 \
+            src/main.mm src/FloatingButton.mm \
+            -o MamoballDylib.dylib
+          
+          # Assina ad-hoc
+          codesign -f -s - --entitlements entitlements.xml MamoballDylib.dylib
+          
+          # Move para staging
+          mkdir -p dylibs/staging
+          TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+          GIT_HASH=$(git rev-parse --short HEAD 2>/dev/null || echo "nogit")
+          OUT="MamoballDylib_${TIMESTAMP}_${GIT_HASH}.dylib"
+          mv MamoballDylib.dylib "dylibs/staging/$OUT"
+          echo "Built: dylibs/staging/$OUT"
       
       - name: Verify dylib
         run: |
