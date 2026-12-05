@@ -14,21 +14,22 @@
 static const uintptr_t OFFSET_KICK        = 0x322F2B4;
 static const uintptr_t OFFSET_POWER_KICK  = 0x322F3D0;
 
-// Tipos de função IL2CPP: void VibrationUtils_Kick(const MethodInfo*)
+// Tipos de função IL2CPP (diretas, para fallback)
 typedef void (*VibrationUtils_Kick_t)(void* methodInfo);
 typedef void (*VibrationUtils_PowerKick_t)(void* methodInfo);
 
-// IL2CPP runtime exports - using void* for dlsym compatibility
+// IL2CPP runtime exports
 typedef void* (*il2cpp_class_from_name_t)(void* image, const char* namespaze, const char* name);
 typedef void* (*il2cpp_class_get_method_from_name_t)(void* klass, const char* name, int argsCount);
 typedef void* (*il2cpp_domain_get_t)(void);
 typedef void* (*il2cpp_domain_get_assemblies_t)(void* domain, size_t* size);
 typedef void* (*il2cpp_assembly_get_image_t)(void* assembly);
+// il2cpp_runtime_invoke: void* il2cpp_runtime_invoke(void* method, void* obj, void** params, void** exc)
+typedef void* (*il2cpp_runtime_invoke_t)(void* method, void* obj, void** params, void** exc);
 
-static VibrationUtils_Kick_t g_KickFunc = NULL;
-static VibrationUtils_PowerKick_t g_PowerKickFunc = NULL;
 static void* g_KickMethodInfo = NULL;
 static void* g_PowerKickMethodInfo = NULL;
+static il2cpp_runtime_invoke_t g_il2cpp_runtime_invoke = NULL;
 static uintptr_t g_UnityFrameworkBase = 0;
 static dispatch_once_t g_ResolveOnce = 0;
 
@@ -36,7 +37,7 @@ static dispatch_once_t g_ResolveOnce = 0;
 static void ResolveIL2CPPExportsCallback(void* context);
 
 // ============================================================
-// Resolve símbolos + MethodInfo via IL2CPP metadata
+// Resolve símbolos + MethodInfo + il2cpp_runtime_invoke
 // ============================================================
 static void ResolveIL2CPPExports() {
     if (g_UnityFrameworkBase) return;
@@ -71,27 +72,23 @@ static void ResolveIL2CPPExports() {
     }
     
     g_UnityFrameworkBase = (uintptr_t)handle;
-    g_KickFunc = (VibrationUtils_Kick_t)(g_UnityFrameworkBase + OFFSET_KICK);
-    g_PowerKickFunc = (VibrationUtils_PowerKick_t)(g_UnityFrameworkBase + OFFSET_POWER_KICK);
-    
     NSLog(@"[MamoballDylib] UnityFramework base: 0x%lx", g_UnityFrameworkBase);
-    NSLog(@"[MamoballDylib] Kick func: %p, PowerKick func: %p", g_KickFunc, g_PowerKickFunc);
     
-    // 2. Resolve IL2CPP exports para pegar MethodInfo
+    // 2. Resolve IL2CPP exports
     void* il2cpp_handle = dlopen("libil2cpp", RTLD_LAZY | RTLD_NOLOAD);
     if (!il2cpp_handle) {
         il2cpp_handle = handle;
     }
     
     if (il2cpp_handle) {
-        // Cast explícito para evitar erro C++ strict aliasing
         il2cpp_class_from_name_t class_from_name = (il2cpp_class_from_name_t)dlsym(il2cpp_handle, "il2cpp_class_from_name");
         il2cpp_class_get_method_from_name_t class_get_method = (il2cpp_class_get_method_from_name_t)dlsym(il2cpp_handle, "il2cpp_class_get_method_from_name");
         il2cpp_domain_get_t domain_get = (il2cpp_domain_get_t)dlsym(il2cpp_handle, "il2cpp_domain_get");
         il2cpp_domain_get_assemblies_t domain_get_assemblies = (il2cpp_domain_get_assemblies_t)dlsym(il2cpp_handle, "il2cpp_domain_get_assemblies");
         il2cpp_assembly_get_image_t assembly_get_image = (il2cpp_assembly_get_image_t)dlsym(il2cpp_handle, "il2cpp_assembly_get_image");
+        g_il2cpp_runtime_invoke = (il2cpp_runtime_invoke_t)dlsym(il2cpp_handle, "il2cpp_runtime_invoke");
         
-        if (class_from_name && class_get_method && domain_get && domain_get_assemblies && assembly_get_image) {
+        if (class_from_name && class_get_method && domain_get && domain_get_assemblies && assembly_get_image && g_il2cpp_runtime_invoke) {
             void* domain = domain_get();
             size_t asm_count = 0;
             void* assemblies_ptr = domain_get_assemblies(domain, &asm_count);
@@ -120,11 +117,13 @@ static void ResolveIL2CPPExports() {
                     break;
                 }
             }
+        } else {
+            NSLog(@"[MamoballDylib] AVISO: Alguns exports IL2CPP não encontrados");
         }
     }
     
-    if (!g_KickMethodInfo || !g_PowerKickMethodInfo) {
-        NSLog(@"[MamoballDylib] AVISO: MethodInfo não resolvido via IL2CPP API");
+    if (!g_KickMethodInfo || !g_PowerKickMethodInfo || !g_il2cpp_runtime_invoke) {
+        NSLog(@"[MamoballDylib] ERRO: MethodInfo ou runtime_invoke não resolvido");
     }
 }
 
@@ -135,26 +134,45 @@ static void ResolveIL2CPPExportsCallback(void* context) {
 }
 
 // ============================================================
+// Chama método via il2cpp_runtime_invoke (seguro)
+// ============================================================
+static void InvokeMethod(void* methodInfo, const char* name) {
+    if (!g_il2cpp_runtime_invoke || !methodInfo) {
+        NSLog(@"[MamoballDylib] %s: invoke não disponível", name);
+        return;
+    }
+    
+    void* exc = NULL;
+    void* params[1] = { NULL };  // sem parâmetros
+    
+    NSLog(@"[MamoballDylib] Invocando %s...", name);
+    void* result = g_il2cpp_runtime_invoke(methodInfo, NULL, params, &exc);
+    
+    if (exc) {
+        NSLog(@"[MamoballDylib] %s: EXCEÇÃO: %p", name, exc);
+    } else {
+        NSLog(@"[MamoballDylib] %s: OK (result=%p)", name, result);
+    }
+}
+
+// ============================================================
 // Executa o macro: Kick() -> delay -> PowerKick()
 // ============================================================
 static void ExecuteKickMacro() {
     dispatch_once_f(&g_ResolveOnce, NULL, ResolveIL2CPPExportsCallback);
     
-    if (!g_KickFunc || !g_PowerKickFunc) {
+    if (!g_KickMethodInfo || !g_PowerKickMethodInfo || !g_il2cpp_runtime_invoke) {
         NSLog(@"[MamoballDylib] Funções não resolvidas, macro abortado");
         return;
     }
     
-    void* kick_mi = g_KickMethodInfo ? g_KickMethodInfo : NULL;
-    void* powerkick_mi = g_PowerKickMethodInfo ? g_PowerKickMethodInfo : NULL;
-    
-    NSLog(@"[MamoballDylib] Chamando Kick com MethodInfo: %p", kick_mi);
-    g_KickFunc(kick_mi);
+    // Chama Kick via runtime invoke (static = obj=NULL)
+    InvokeMethod(g_KickMethodInfo, "Kick");
     
     usleep(16000);
     
-    NSLog(@"[MamoballDylib] Chamando PowerKick com MethodInfo: %p", powerkick_mi);
-    g_PowerKickFunc(powerkick_mi);
+    // Chama PowerKick via runtime invoke
+    InvokeMethod(g_PowerKickMethodInfo, "PowerKick");
     
     NSLog(@"[MamoballDylib] Macro executado: Kick -> PowerKick");
 }
