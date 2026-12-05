@@ -1,0 +1,16 @@
+# Build artifacts
+build/
+*.dylib
+*.deb
+*.ipa
+
+# Staging - dylibs de teste não versionadas
+dylibs/staging/
+
+# Xcode
+*.xcodeproj/xcuserdata/
+*.xcodeproj/project.xcworkspace/
+DerivedData/
+
+# macOS
+.DS_Store
