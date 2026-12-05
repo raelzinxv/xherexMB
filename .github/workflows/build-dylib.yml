@@ -45,6 +45,7 @@ jobs:
             -framework UIKit \
             -framework Foundation \
             -framework QuartzCore \
+            -framework CoreGraphics \
             -dynamiclib \
             -install_name @rpath/MamoballDylib.dylib \
             -O2 \
